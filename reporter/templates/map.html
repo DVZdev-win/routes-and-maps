@@ -1,0 +1,150 @@
+{% load static %}
+{% load leaflet_tags %}
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Homepage</title>
+    {% leaflet_css %}
+    {% leaflet_js %}
+    
+    <link rel="stylesheet" href="{% static 'leaflet.groupedlayercontrol/leaflet.groupedlayercontrol.min.css' %}">
+    <script src="{% static 'leaflet.groupedlayercontrol/leaflet.groupedlayercontrol.min.js' %}"></script>
+
+    <style>
+        body, html { margin:0; padding:0; height:100vh; }
+    </style>
+</head>
+<body>
+
+    {% leaflet_map "map" callback="window.map_init" %}
+
+    <div style="position:absolute; top:10px; left:10px; background:white; padding:15px; border-radius:8px; box-shadow:0 0 15px rgba(0,0,0,0.3); z-index:1000; width:300px;">
+    <h3 style="margin:0 0 10px 0; color:#333;">Find Route</h3>
+    <input type="text" id="start" placeholder="Start (e.g. Tehran Azadi Square)" style="width:100%; padding:8px; margin:5px 0; border:1px solid #ccc; border-radius:4px;">
+    <input type="text" id="end" placeholder="End (e.g. Tajrish Square)" style="width:100%; padding:8px; margin:5px 0; border:1px solid #ccc; border-radius:4px;">
+    <button onclick="findRoute()" style="width:100%; padding:10px; background:#3388ff; color:white; border:none; border-radius:4px; cursor:pointer; font-size:16px;">Show Route</button>
+    <div id="status" style="margin-top:10px; height:20px; color:red; font-weight:bold; text-align:center;"></div>
+    </div>
+
+    <h1 style="position:absolute; top:10px; left:50%; transform:translateX(-50%); z-index:1000; background:rgba(0,0,0,0.6); color:white; padding:10px 30px; border-radius:8px; margin:0; pointer-events:none; font-family:Arial;">
+        Iran Provinces
+    </h1>
+
+    <script>
+    function map_init(map) {
+        // 1. Base tile layer (you forgot to create it!)
+        var osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap'
+        }).addTo(map);
+
+        // 2. Provinces layer — KEEP YOUR ORIGINAL CODE (colors stay!)
+        var provincesLayer = L.geoJSON({{ provinces_geojson|safe }}, {
+            style: {
+                color: "#3388ff",
+                weight: 2,
+                fillOpacity: 0.5
+            },
+            onEachFeature: function(feature, layer) {
+                const name = feature.properties.name_en;
+
+                if (name === "Tehran") {
+                    layer.setStyle({color: "red", weight: 6});
+                } else if (name === "Isfahan") {
+                    layer.setStyle({color: "green", weight: 6});
+                } else if (name === "Fars") {
+                    layer.setStyle({color: "purple", weight: 5});
+                }
+
+                layer.bindPopup("<strong>" + (name || "Unknown") + "</strong>");
+            }
+        }).addTo(map);
+
+        // 3. Incidences layer — your original code
+        var incidencesLayer = L.geoJSON({{ incidences_geojson|safe }}, {
+            pointToLayer: function(feature, latlng) {
+                return L.circleMarker(latlng, {
+                    radius: 8,
+                    fillColor: "red",
+                    color: "darkred",
+                    weight: 2,
+                    fillOpacity: 0.9
+                });
+            }
+        }).addTo(map);
+
+        var routingLayerGroup = L.layerGroup().addTo(map);  // Empty layer for the route
+
+        window.findRoute = function() {
+            const start = document.getElementById('start').value.trim();
+            const end = document.getElementById('end').value.trim();
+            const status = document.getElementById('status');
+
+            if (!start || !end) {
+                status.textContent = "Please fill both fields";
+                return;
+            }
+
+            status.textContent = "Searching...";
+
+            fetch('http://127.0.0.1:8000/get-route/?start=' + encodeURIComponent(start) + '&end=' + encodeURIComponent(end))
+                .then(r => r.json())
+                /*.then(r => {
+                    if (!r.ok) throw new Error("Network error");
+                    return r.json();
+                })*/
+                .then(data => {
+                    if (data.error) {
+                        status.textContent = data.error;
+                        return;
+                    }
+
+                    routingLayerGroup.clearLayers();
+
+                    L.geoJSON(data.route, {
+                        style: { color: "#3388ff", weight: 7, opacity: 0.9 }
+                    }).addTo(routingLayerGroup);
+
+                    data.waypoints.forEach((wp, i) => {
+                        L.marker([wp.lat, wp.lng], { draggable: true })
+                            .bindPopup(i === 0 ? "Start: " + start : "End: " + end)
+                            .addTo(routingLayerGroup);
+                    });
+
+                    status.textContent = "Route found!";
+
+                    try {
+                        if (routingLayerGroup.getBounds().isValid()) {
+                            map.fitBounds(routingLayerGroup.getBounds().pad(0.2));
+                        }
+                    } catch (e) {
+                        console.log("Zoom skipped — no valid bounds");
+                    }
+                })
+                .catch(err => {
+                    console.error(err);
+                    status.textContent = "Error — try again";
+                });
+        };
+        L.control.groupedLayers(
+            { "OpenStreetMap": osm },  
+            {
+                "Administrative Boundaries": {   
+                    "Iran Provinces": provincesLayer
+                },
+                "Incidences": {                 
+                    "Reported Cases": incidencesLayer
+                },
+                "Routing":{
+                    "Custom Route":routingLayerGroup
+                }
+            },
+            {
+                collapsed: false,
+                exclusiveGroups: []  
+            }
+        ).addTo(map);
+    }
+    </script>
+
+</body>
+</html>
